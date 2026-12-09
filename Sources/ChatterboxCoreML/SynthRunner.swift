@@ -191,7 +191,10 @@ final class SynthRunner: @unchecked Sendable {
     /// window and are byte-for-byte unchanged. In padded-ANE mode the window is
     /// capped tighter still (`windowBudget`) so every window's T_h ≤ `cfmPadTarget`
     /// and the CFM actually pads onto the Neural Engine per window.
-    func synthesize(generatedTokens: [Int], conds: Conditionals) throws -> [Float] {
+    ///
+    /// `steps` (kalpet73 fork) overrides the CFM step count fixed at load for this
+    /// call; nil keeps it (see ``flowSteps(_:loaded:)``).
+    func synthesize(generatedTokens: [Int], conds: Conditionals, steps: Int? = nil) throws -> [Float] {
         // Clamp to the decoder's valid speech-token range up front.
         let validGenerated = generatedTokens
             .filter { $0 >= 0 && $0 <= Constants.speechTokenMaxValid }
@@ -205,14 +208,20 @@ final class SynthRunner: @unchecked Sendable {
             promptTokens: conds.promptTokens.count, pad: cfmUsesANE || forcePad)
         let windows = Self.tokenWindows(validGenerated, maxPerWindow: windowSize)
         guard windows.count > 1 else {
-            return try synthesizeWindow(validGenerated, conds: conds)
+            return try synthesizeWindow(validGenerated, conds: conds, steps: steps)
         }
         Log.pipeline.debug("[synth] generated \(validGenerated.count, privacy: .public) > vocoder window \(windowSize, privacy: .public) (prompt \(conds.promptTokens.count, privacy: .public)) → \(windows.count, privacy: .public) windows")
         var waveform: [Float] = []
         for window in windows {
-            waveform.append(contentsOf: try synthesizeWindow(window, conds: conds))
+            waveform.append(contentsOf: try synthesizeWindow(window, conds: conds, steps: steps))
         }
         return waveform
+    }
+
+    /// The CFM step count one synthesis runs: the call's own when it gives one,
+    /// else the count fixed at load; never fewer than one (kalpet73 fork). Pure.
+    static func flowSteps(_ override: Int?, loaded: Int) -> Int {
+        max(1, override ?? loaded)
     }
 
     /// Splits `tokens` into in-order windows of at most `maxPerWindow` each, with
@@ -322,7 +331,7 @@ final class SynthRunner: @unchecked Sendable {
     /// Runs the three-package synth for one window's worth of `generated` speech
     /// tokens (already clamped to the valid range), prepended with the voice
     /// prompt. The prompt's mel frames are sliced off before vocoding.
-    private func synthesizeWindow(_ generated: [Int32], conds: Conditionals) throws -> [Float] {
+    private func synthesizeWindow(_ generated: [Int32], conds: Conditionals, steps: Int? = nil) throws -> [Float] {
         // 1. all_tokens = prompt ++ generated.
         let allTokens = conds.promptTokens + generated
         guard !allTokens.isEmpty else {
@@ -430,7 +439,7 @@ final class SynthRunner: @unchecked Sendable {
         //    clean); the same seed reproduces the unpadded real-region noise exactly.
         var x = Self.padFrames(randn(count: mel * tH), mel: mel, srcT: tH, dstT: tRun)
         let tCFM = Date()
-        let n = cfmSteps
+        let n = Self.flowSteps(steps, loaded: cfmSteps)
         let zeroMelArr = try MLMultiArray.float32([Float](repeating: 0, count: mel * tRun), shape: [1, mel, tRun])
         let scale1 = try MLMultiArray.float32([1], shape: [1])
         let scale0 = try MLMultiArray.float32([0], shape: [1])

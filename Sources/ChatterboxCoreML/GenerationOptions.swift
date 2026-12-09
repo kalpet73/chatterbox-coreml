@@ -54,6 +54,21 @@ public struct GenerationOptions: Sendable {
     /// clause synthesis as `sentencePause`.
     public var commaPause: Double
 
+    // MARK: Synthesis and scheduling (kalpet73 fork)
+
+    /// Flow-matching (CFM) steps for this call's synthesis. `nil` keeps the count
+    /// set at load (`CHATTERBOX_CFM_STEPS`, else the model's own: 2 for the turbo
+    /// and nano meanflow decoder, 10 for multilingual). Nano's decoder was
+    /// distilled for few steps; `1` runs one flow pass per chunk instead of two.
+    /// Values below 1 count as 1.
+    public var flowSteps: Int?
+    /// Task priority of the overlapped pipeline's synth leg (encoder, CFM,
+    /// vocoder, watermark). `.utility`, the default, yields the cores to the
+    /// decode leg on long texts; `.userInitiated` puts it level with decode, so
+    /// the first chunk's sound, which has no slack, is not made on slower cores.
+    /// The serial path (one chunk) runs at the calling task's priority.
+    public var synthPriority: TaskPriority
+
     public init(
         temperature: Float = 0.8,
         topK: Int = 1000,
@@ -71,7 +86,9 @@ public struct GenerationOptions: Sendable {
         exaggeration: Float = 0.5,
         language: String? = nil,
         sentencePause: Double = 0,
-        commaPause: Double = 0
+        commaPause: Double = 0,
+        flowSteps: Int? = nil,
+        synthPriority: TaskPriority = .utility
     ) {
         self.temperature = temperature
         self.topK = topK
@@ -88,6 +105,8 @@ public struct GenerationOptions: Sendable {
         self.language = language
         self.sentencePause = sentencePause
         self.commaPause = commaPause
+        self.flowSteps = flowSteps
+        self.synthPriority = synthPriority
     }
 
     public static let `default` = GenerationOptions()

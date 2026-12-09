@@ -1,5 +1,10 @@
 # ChatterboxCoreML
 
+> **kalpet73 fork.** Upstream `iliasaz/chatterbox-coreml` at `b828883`, plus two per-call options in
+> `GenerationOptions`, both off by default so that nothing changes unless a caller sets them:
+> `flowSteps` (the synth's CFM steps for this call; `nil` keeps the count fixed at load) and `synthPriority`
+> (the overlapped pipeline's synth leg; `.utility` as upstream). The C.I.R.R iPhone app pins this fork from 2.27.0.
+
 On-device, **all-CoreML** text-to-speech for Apple Silicon (macOS 15+ / iOS 18+,
 arm64). One Swift package runs **three** Chatterbox model variants behind a shared
 pipeline:

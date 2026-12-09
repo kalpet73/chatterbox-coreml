@@ -549,10 +549,11 @@ public actor ChatterboxCoreMLModel {
     /// `synth` `let`) so the pipeline's synth task runs off-actor, concurrently
     /// with the next chunk's decode. The serial path and the overlap path both
     /// call this — identical work, identical output; only scheduling differs.
-    private nonisolated func synthesizeChunkParts(_ decoded: DecodedChunk) throws -> AudioChunk {
+    /// `flowSteps` overrides the CFM step count fixed at load for this chunk (nil: that count).
+    private nonisolated func synthesizeChunkParts(_ decoded: DecodedChunk, flowSteps: Int? = nil) throws -> AudioChunk {
         let speechTokens = decoded.result.tokens
         let tSynth = Date()
-        let samples = try synth?.synthesize(generatedTokens: speechTokens, conds: decoded.conds) ?? []
+        let samples = try synth?.synthesize(generatedTokens: speechTokens, conds: decoded.conds, steps: flowSteps) ?? []
         let synthTime = Date().timeIntervalSince(tSynth)
         debugRSS("after synth")
         // Watermark here, on the raw synth output, so BOTH pipeline paths (serial
@@ -651,7 +652,7 @@ public actor ChatterboxCoreMLModel {
             for (i, seg) in segments.enumerated() {
                 try Task.checkCancellation()
                 let decoded = try decodeChunkParts(index: i, tokens: seg.tokens, conds: conds, options: options)
-                let audio = try synthesizeChunkParts(decoded)
+                let audio = try synthesizeChunkParts(decoded, flowSteps: options.flowSteps)
                 continuation.yield(paced(audio, trimLead: pacing && i > 0, pause: seg.trailingPause))
             }
             Log.pipeline.debug("[pipeline] serial \(segments.count, privacy: .public) chunk(s) in \(Date().timeIntervalSince(tStart), format: .fixed(precision: 3), privacy: .public)s")
@@ -688,13 +689,15 @@ public actor ChatterboxCoreMLModel {
             // `.utility` — one notch below decode: synth has ~2.7 s of slack per
             // utterance and self-recovers, so it yields the ANE to decode under
             // contention without stalling playback. Never `.background` (§3).
-            group.addTask(priority: .utility) {
+            // The caller may raise it (`options.synthPriority`, kalpet73 fork): the
+            // first chunk's synth has no slack, it is the last step before first audio.
+            group.addTask(priority: options.synthPriority) {
                 do {
                     var expected = 0
                     while let decoded = try await channel.receive() {
                         try Task.checkCancellation()
                         assert(decoded.index == expected, "pipeline reorder: got \(decoded.index), expected \(expected)")
-                        let audio = try self.synthesizeChunkParts(decoded)
+                        let audio = try self.synthesizeChunkParts(decoded, flowSteps: options.flowSteps)
                         continuation.yield(self.paced(audio, trimLead: pacing && decoded.index > 0,
                                                       pause: segments[decoded.index].trailingPause))
                         expected += 1
